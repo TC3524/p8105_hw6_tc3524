@@ -1,0 +1,257 @@
+---
+title: "p8105_hw6_tc3524"
+author: "Hubert Chang"
+date: "2026-12-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+knitr::opts_chunk$set(echo = TRUE)
+library(p8105.datasets)
+library(broom)
+library(modelr)
+
+data("weather_df")
+
+set.seed(8105)
+```
+
+# Problem 1
+
+```{r}
+homicide_df =
+  read_csv("homicide-data.csv", na = c("", "NA", "Unknown")) |>
+  mutate(
+    city_state = str_c(city, ", ", state),
+    victim_age = as.numeric(victim_age),
+    resolved   = as.numeric(disposition == "Closed by arrest")
+  ) |>
+  filter(
+    !city_state %in% c("Dallas, TX", "Phoenix, AZ", "Kansas City, MO", "Tulsa, AL"),
+    victim_race %in% c("White", "Black")
+  ) |>
+  mutate(
+    victim_race = fct_relevel(victim_race, "White"),
+    victim_sex  = fct_relevel(victim_sex, "Female")
+  ) |>
+  select(city_state, resolved, victim_age, victim_sex, victim_race)
+```
+Creating Baltimore data
+
+```{r}
+baltimore_df =
+  homicide_df |>
+  filter(city_state == "Baltimore, MD") |>
+  glm(resolved ~ victim_age + victim_sex + victim_race,
+      data = _, family = binomial())
+```
+
+
+```{r}
+baltimore_df |>
+  broom::tidy(conf.int = TRUE, exponentiate = TRUE) |>
+  filter(term == "victim_sexMale") |>
+  select(term, OR = estimate, conf.low, conf.high) |>
+  knitr::kable(digits = 3)
+```
+
+Creating all cities result
+
+```{r}
+city_state_df =
+  homicide_df |>
+  nest(data = -city_state) |>
+  mutate(
+    model = map(data, \(df) glm(resolved ~ victim_age + victim_sex + victim_race,
+                                data = df, family = binomial())),
+    results = map(model, \(m) broom::tidy(m, conf.int = TRUE, exponentiate = TRUE))
+  ) |>
+  select(city_state, results) |>
+  unnest(results) |>
+  filter(term == "victim_sexMale") |>
+  select(city_state, OR = estimate, conf.low, conf.high)
+```
+
+Plotting
+```{r}
+city_state_df |>
+  mutate(city_state = fct_reorder(city_state, OR)) |>
+  ggplot(aes(x = OR, y = city_state)) +
+  geom_point() +
+  geom_errorbarh(aes(xmin = conf.low, xmax = conf.high), height = 0.5, width = 0.1, linewidth = 0.5) +
+  labs(
+    title = "Odds ratio of solving homicides, male vs. female victims",
+    x = "odds ratio",
+    y = "city, state"
+  )
+```
+
+
+# Problem 2
+
+Setting up
+```{r}
+weather_clean =
+  weather_df |>
+  select(tmax, tmin, prcp) |>
+  drop_na()
+```
+
+Results
+```{r}
+results = 
+  weather_clean |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)),
+    results_glance = map(models, broom::glance),
+    results_tidy = map(models, broom::tidy)
+  ) 
+```
+
+r squares and beta1 / beta2
+```{r}
+r2 =
+  results |>
+  select(.id, results_glance) |>
+  unnest(results_glance) |>
+  select(.id, r.squared)
+
+betas = 
+  results |>
+  select(.id, results_tidy) |>
+  unnest(results_tidy) |>
+  select(.id, term, estimate) |>
+  pivot_wider(names_from = term, values_from = estimate) |>
+  mutate(beta_ratio = tmin/prcp) |>
+  select(.id, beta_ratio)
+```
+
+Plotting
+```{r}
+r2 |>
+  ggplot(aes(x = r.squared)) +
+  geom_density(alpha = 0.5) +
+  labs(
+    title = "Distribution of r-squared",
+    x = "r-squared",
+    y = "density"
+  )
+
+betas |>
+  ggplot(aes(x = beta_ratio)) +
+  geom_density(alpha = 0.5) +
+  labs(
+    title = "Distribution of beta1/beta2",
+    x = "Beta1/Beta2",
+    y = "density"
+  )
+```
+The Distribution of the r-sqaured looks approximately normal. 
+The distribution of the beta measures look left skewed.
+
+
+95% CI
+
+```{r}
+r2 |>
+  summarize(
+    ci_lower = quantile(r.squared, 0.025,),
+    ci_upper = quantile(r.squared, 0.975,)
+  ) 
+
+betas |>
+  summarize(
+    ci_lower = quantile(beta_ratio, 0.025),
+    ci_upper = quantile(beta_ratio, 0.975)
+  )
+```
+The 95% CI for r-squared is 0.934, 0.947
+The 95% CI for beta measure is (-280, -124)
+
+# Problem 3
+
+Cleaning data
+```{r}
+birthweight = 
+  read_csv("birthweight.csv") |>
+  janitor::clean_names() |>
+  mutate(
+    babysex = factor(babysex, levels = c(1,2), labels = c("male", "female")),
+    frace = factor(frace, levels = c(1,2,3,4,8,9),
+                   labels = c("white", "black", "asian", "puerto_rican", "other", "unknown")),
+    mrace = factor(mrace, levels = c(1,2,3,4,8),
+                   labels = c("white", "black", "asian", "puerto_rican", "other")),
+    malform = factor(malform, levels = c(0,1), labels = c("absent", "present"))
+  )
+```
+
+Regression model for birthweight
+
+```{r}
+model = lm(
+  bwt ~ bhead + blength + babysex + gaweeks + delwt + smoken + mrace + parity + fincome, data = birthweight
+)
+```
+
+I chose my predictors because the baby measurements of head circumference and length and age are tied to weight. Maternal factors also matter, which is why we looked at weight of delivery, smoking and race as well. 
+
+Plotting
+```{r}
+birthweight |>
+  add_predictions(model) |>
+  add_residuals(model) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.2) +
+  labs(
+    title = "residuals vs fitted values",
+    x = "fitted birthweight",
+    y = "residuals"
+  )
+```
+
+The residuals scatter around the 0 with a constant spread around them from about 2000 to 4000 in birthweight. There are a few outliers in the data for less than 2000 in birthweights.
+
+Comparing models
+
+```{r}
+comparing =
+  crossv_mc(birthweight, n = 100) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  ) |>
+ mutate(
+    mod_mine = map(train, \(df) lm(bwt ~ bhead + blength + babysex + gaweeks + delwt +
+                                     smoken + mrace + parity + fincome, data = df)),
+    mod_1    = map(train, \(df) lm(bwt ~ blength + gaweeks, data = df)),
+    mod_2    = map(train, \(df) lm(bwt ~ bhead * blength * babysex, data = df))
+  ) |>
+  mutate(
+    rmse_mine = map2_dbl(mod_mine, test, \(m, d) rmse(model = m, data = d)),
+    rmse_1    = map2_dbl(mod_1,    test, \(m, d) rmse(model = m, data = d)),
+    rmse_2    = map2_dbl(mod_2,    test, \(m, d) rmse(model = m, data = d))
+  )
+```
+
+
+Plotting
+```{r}
+comparing |>
+  select(starts_with("rmse")) |>
+  pivot_longer(everything(), names_to = "model", values_to = "rmse") |>
+  mutate(model = recode(model,
+                        rmse_mine = "My model",
+                        rmse_1    = "Length + gestational age",
+                        rmse_2    = "Head x length x sex")) |>
+  ggplot(aes(x = fct_reorder(model, rmse), y = rmse)) +
+  geom_boxplot()
+  labs(
+    title = "Cross-validated prediction error (100 Monte Carlo splits)",
+    x = "Model",
+    y = "RMSE (grams)"
+  )
+```
+With the 3 models, it seemed like my model had the lowest prediction error. The model using only length at birth and age had the highest error and most variability. The Head and length and sex proved to be useful information and most similar to the modle we made up.
+
