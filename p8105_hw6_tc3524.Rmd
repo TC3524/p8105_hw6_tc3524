@@ -15,6 +15,12 @@ library(modelr)
 data("weather_df")
 
 set.seed(8105)
+
+knitr::opts_chunk$set(
+  fig.path = "images/",
+  fig.width = 8,
+  out.width = "85%"
+)
 ```
 
 # Problem 1
